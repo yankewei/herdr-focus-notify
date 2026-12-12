@@ -5,11 +5,31 @@ use std::process::{Command, Stdio};
 use crate::executable::{find_executable, home_dir};
 use crate::util::{notification_group_id, shell_quote};
 
-pub(crate) fn resolve_notifier_bin() -> Result<String, String> {
-    find_executable("alerter", alerter_candidate_paths()).ok_or_else(|| {
-        "no alerter notifier found; install alerter with `brew install vjeantet/tap/alerter`"
-            .to_string()
-    })
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum NotifierKind {
+    Alerter,
+    TerminalNotifier,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct Notifier {
+    pub(crate) kind: NotifierKind,
+    pub(crate) bin: String,
+}
+
+/// alerter keeps its place as the first choice, so an install that already
+/// works does not change; terminal-notifier covers the installs without it.
+pub(crate) fn resolve_notifier() -> Result<Notifier, String> {
+    let notifier = |kind, name| {
+        find_executable(name, homebrew_candidate_paths(name)).map(|bin| Notifier { kind, bin })
+    };
+
+    notifier(NotifierKind::Alerter, "alerter")
+        .or_else(|| notifier(NotifierKind::TerminalNotifier, "terminal-notifier"))
+        .ok_or_else(|| {
+            "no notifier found; install alerter with `brew install vjeantet/tap/alerter` or terminal-notifier with `brew install terminal-notifier`"
+                .to_string()
+        })
 }
 
 pub(crate) fn send_notification(script_path: &Path, foreground: bool) -> io::Result<()> {
@@ -20,14 +40,18 @@ pub(crate) fn send_notification(script_path: &Path, foreground: bool) -> io::Res
     }
 }
 
-pub(crate) fn remove_notification(pane_id: &str, notifier_bin: &str) -> io::Result<()> {
+pub(crate) fn remove_notification(pane_id: &str, notifier: &Notifier) -> io::Result<()> {
     let group = notification_group_id(pane_id);
 
-    match Command::new(notifier_bin)
-        .arg("--remove")
-        .arg(group)
-        .status()
-    {
+    let mut command = Command::new(&notifier.bin);
+    command.arg(notifier.kind.remove_option()).arg(group);
+    if notifier.kind == NotifierKind::TerminalNotifier {
+        // terminal-notifier announces every successful removal on stderr,
+        // which Herdr would record in the plugin log on each pane focus.
+        command.stderr(Stdio::null());
+    }
+
+    match command.status() {
         Ok(status) if status.success() => Ok(()),
         Ok(status) => Err(io::Error::other(format!(
             "notification removal exited with {status}"
@@ -36,13 +60,22 @@ pub(crate) fn remove_notification(pane_id: &str, notifier_bin: &str) -> io::Resu
     }
 }
 
-fn alerter_candidate_paths() -> Vec<PathBuf> {
+impl NotifierKind {
+    pub(crate) fn remove_option(self) -> &'static str {
+        match self {
+            NotifierKind::Alerter => "--remove",
+            NotifierKind::TerminalNotifier => "-remove",
+        }
+    }
+}
+
+fn homebrew_candidate_paths(name: &str) -> Vec<PathBuf> {
     let mut paths = vec![
-        PathBuf::from("/opt/homebrew/bin/alerter"),
-        PathBuf::from("/usr/local/bin/alerter"),
+        Path::new("/opt/homebrew/bin").join(name),
+        Path::new("/usr/local/bin").join(name),
     ];
     if let Some(home) = home_dir() {
-        paths.push(home.join(".local/bin/alerter"));
+        paths.push(home.join(".local/bin").join(name));
     }
     paths
 }
@@ -79,10 +112,18 @@ mod tests {
     use super::*;
 
     #[test]
-    fn alerter_candidates_include_common_homebrew_paths() {
-        let paths = alerter_candidate_paths();
+    fn notifier_candidates_include_common_homebrew_paths() {
+        for name in ["alerter", "terminal-notifier"] {
+            let paths = homebrew_candidate_paths(name);
 
-        assert!(paths.contains(&PathBuf::from("/opt/homebrew/bin/alerter")));
-        assert!(paths.contains(&PathBuf::from("/usr/local/bin/alerter")));
+            assert!(paths.contains(&Path::new("/opt/homebrew/bin").join(name)));
+            assert!(paths.contains(&Path::new("/usr/local/bin").join(name)));
+        }
+    }
+
+    #[test]
+    fn each_notifier_removes_a_group_with_its_own_option() {
+        assert_eq!(NotifierKind::Alerter.remove_option(), "--remove");
+        assert_eq!(NotifierKind::TerminalNotifier.remove_option(), "-remove");
     }
 }

@@ -6,6 +6,7 @@ use std::io;
 use std::path::{Path, PathBuf};
 
 use crate::notification::FocusNotification;
+use crate::notifier::{Notifier, NotifierKind};
 use crate::state::{
     cleanup_stale_state_files, cleared_notification_marker_path, plugin_state_dir,
     prune_stale_workspace_bindings, remembered_terminal,
@@ -13,13 +14,14 @@ use crate::state::{
 use crate::util::shell_quote;
 
 /// How long an unclicked notification stays up (seconds) before alerter
-/// auto-dismisses it; 0 would keep it forever.
+/// auto-dismisses it; 0 would keep it forever. terminal-notifier has no
+/// auto-dismiss, so there it only bounds the visibility monitor.
 const ALERTER_TIMEOUT_SECS: u64 = 3600;
 
 pub(crate) fn write_focus_script(
     notification: &FocusNotification,
     herdr_bin: &str,
-    notifier_bin: &str,
+    notifier: &Notifier,
     monitor_visibility: bool,
     test_mode: bool,
 ) -> io::Result<PathBuf> {
@@ -45,7 +47,7 @@ pub(crate) fn write_focus_script(
     let script = focus_script_content_with_timeout(
         notification,
         herdr_bin,
-        notifier_bin,
+        notifier,
         timeout_secs,
         monitor_visibility.then_some(executable_path.as_path()),
         &executable_path,
@@ -60,7 +62,7 @@ pub(crate) fn write_focus_script(
 fn focus_script_content_with_timeout(
     notification: &FocusNotification,
     herdr_bin: &str,
-    notifier_bin: &str,
+    notifier: &Notifier,
     timeout_secs: u64,
     executable_path: Option<&Path>,
     focus_binary: &Path,
@@ -74,14 +76,29 @@ fn focus_script_content_with_timeout(
         executable_path
     };
 
-    alerter_focus_script(
-        notification,
-        herdr_bin,
-        notifier_bin,
-        timeout_secs,
-        visibility_check_binary,
-        focus_binary,
-    )
+    match notifier.kind {
+        NotifierKind::Alerter => alerter_focus_script(
+            notification,
+            herdr_bin,
+            &notifier.bin,
+            timeout_secs,
+            visibility_check_binary,
+            focus_binary,
+        ),
+        NotifierKind::TerminalNotifier => terminal_notifier_focus_script(
+            notification,
+            &notifier.bin,
+            timeout_secs,
+            visibility_check_binary,
+            &click_command(
+                herdr_bin,
+                focus_binary,
+                &notification.pane_id,
+                env::var("HERDR_SOCKET_PATH").ok().as_deref(),
+                &plugin_state_dir(),
+            ),
+        ),
+    }
 }
 
 fn test_timeout_secs(configured: u64) -> u64 {
@@ -192,6 +209,77 @@ fn alerter_focus_script(
     script
 }
 
+/// One of terminal-notifier's free-text arguments. terminal-notifier rejects a
+/// value that starts with `-`, `[`, `(`, `{`, `"` or `<` (a terminal title such
+/// as `-zsh`), and drops one leading backslash from every value, so the
+/// backslash added here makes any text safe and never shows up.
+fn terminal_notifier_text_arg(option: &str, text: &str) -> String {
+    format!(" -{option} {}", shell_quote(&format!("\\{text}")))
+}
+
+/// The command terminal-notifier runs when its notification is clicked. macOS
+/// starts it from the notification, outside the plugin's environment, so the
+/// Herdr session and the state directory travel inside the command.
+fn click_command(
+    herdr_bin: &str,
+    focus_binary: &Path,
+    pane_id: &str,
+    socket_path: Option<&str>,
+    state_dir: &Path,
+) -> String {
+    let socket_env = socket_path
+        .map(|path| format!("HERDR_SOCKET_PATH={} ", shell_quote(path)))
+        .unwrap_or_default();
+
+    format!(
+        "HERDR_BIN_PATH={herdr} {socket_env}HERDR_PLUGIN_STATE_DIR={state_dir} {focus_binary} --focus-pane {pane}",
+        herdr = shell_quote(herdr_bin),
+        state_dir = shell_quote(&state_dir.to_string_lossy()),
+        focus_binary = shell_quote(&focus_binary.to_string_lossy()),
+        pane = shell_quote(pane_id),
+    )
+}
+
+/// terminal-notifier posts and returns at once, and macOS runs the stored
+/// click command for exactly the notification that was clicked. Waiting for
+/// the click with `-action` instead is not an option: every waiting
+/// terminal-notifier shares one bundle id, and with several notifications
+/// pending macOS hands a click to the wrong one.
+fn terminal_notifier_focus_script(
+    notification: &FocusNotification,
+    notifier_bin: &str,
+    monitor_secs: u64,
+    visibility_check_binary: Option<&Path>,
+    click_command: &str,
+) -> String {
+    let notifier_q = shell_quote(notifier_bin);
+    let group_q = shell_quote(&notification.group);
+    let cleared_marker = cleared_notification_marker_path(&notification.pane_id);
+    let cleared_marker_q = shell_quote(cleared_marker.to_string_lossy().as_ref());
+    let subtitle_arg = notification
+        .subtitle
+        .as_deref()
+        .map(|subtitle| terminal_notifier_text_arg("subtitle", subtitle))
+        .unwrap_or_default();
+
+    let mut script = format!(
+        "#!/bin/sh\n[ -e {cleared_marker_q} ] && exit 0\n{notifier_q}{title_arg}{message_arg}{subtitle_arg} -group {group_q} -execute {click} >/dev/null || exit $?\n",
+        title_arg = terminal_notifier_text_arg("title", &notification.title),
+        message_arg = terminal_notifier_text_arg("message", &notification.body),
+        click = shell_quote(click_command),
+    );
+
+    if let Some(binary) = visibility_check_binary {
+        script.push_str(&format!(
+            "deadline=$(($(date +%s) + {monitor_secs}))\nwhile [ \"$(date +%s)\" -lt \"$deadline\" ]; do\n  sleep 2\n  [ -e {cleared_marker_q} ] && exit 0\n  [ -n \"$({notifier_q} -list {group_q} 2>/dev/null)\" ] || exit 0\n  if {binary_q} --check-pane-visibility {pane_q} >/dev/null 2>&1; then\n    {notifier_q} -remove {group_q} >/dev/null 2>&1\n    exit 0\n  fi\ndone\n",
+            binary_q = shell_quote(binary.to_string_lossy().as_ref()),
+            pane_q = shell_quote(&notification.pane_id),
+        ));
+    }
+
+    script
+}
+
 /// Removes the activation command captured by scripts generated before
 /// terminal activation moved into `--focus-pane`. This lets the clear-bindings
 /// action make already-visible notifications safe to click as well.
@@ -274,7 +362,10 @@ mod tests {
         let script = focus_script_content_with_timeout(
             &sample_notification(),
             "/usr/local/bin/herdr",
-            "/opt/homebrew/bin/alerter",
+            &Notifier {
+                kind: NotifierKind::Alerter,
+                bin: "/opt/homebrew/bin/alerter".to_string(),
+            },
             ALERTER_TIMEOUT_SECS,
             None,
             Path::new("/tmp/herdr-focus-notify"),
@@ -406,6 +497,115 @@ mod tests {
                 < script.find("while kill -0 \"$notifier_pid\"").unwrap()
         );
         assert!(script.contains("kill \"$monitor_pid\" 2>/dev/null"));
+    }
+
+    const TERMINAL_NOTIFIER: &str = "/opt/homebrew/bin/terminal-notifier";
+    const CLICK: &str = "'/tmp/herdr-focus-notify' --focus-pane 'w1:p3'";
+
+    #[test]
+    fn terminal_notifier_script_stores_the_click_command_in_the_notification() {
+        let notification = sample_notification();
+
+        let script =
+            terminal_notifier_focus_script(&notification, TERMINAL_NOTIFIER, 3600, None, CLICK);
+
+        assert!(script.starts_with("#!/bin/sh\n"));
+        assert!(script.contains(
+            r"'/opt/homebrew/bin/terminal-notifier' -title '\Blocked · sample-repo · status'"
+        ));
+        assert!(script.contains(r" -message '\Open the pane to review and respond.'"));
+        assert!(script.contains(r" -subtitle '\Codex'"));
+        assert!(script.contains(" -group 'herdr-w1-p3'"));
+        assert!(script
+            .contains(r" -execute ''\''/tmp/herdr-focus-notify'\'' --focus-pane '\''w1:p3'\'''"));
+        assert!(!script.contains("-action"));
+        assert!(
+            script.find(".cleared' ] && exit 0").unwrap()
+                < script
+                    .find("'/opt/homebrew/bin/terminal-notifier' -title")
+                    .unwrap()
+        );
+    }
+
+    #[test]
+    fn terminal_notifier_script_keeps_a_dash_led_message_from_being_read_as_an_option() {
+        let mut notification = sample_notification();
+        notification.body = "--resume the migration".to_string();
+
+        let script =
+            terminal_notifier_focus_script(&notification, TERMINAL_NOTIFIER, 3600, None, CLICK);
+
+        assert!(script.contains(r" -message '\--resume the migration'"));
+    }
+
+    #[test]
+    fn terminal_notifier_script_omits_subtitle_when_there_is_none() {
+        let mut notification = sample_notification();
+        notification.subtitle = None;
+
+        let script =
+            terminal_notifier_focus_script(&notification, TERMINAL_NOTIFIER, 3600, None, CLICK);
+
+        assert!(!script.contains("-subtitle"));
+    }
+
+    #[test]
+    fn terminal_notifier_script_without_a_monitor_ends_after_posting() {
+        let notification = sample_notification();
+
+        let script =
+            terminal_notifier_focus_script(&notification, TERMINAL_NOTIFIER, 3600, None, CLICK);
+
+        assert!(script.ends_with(">/dev/null || exit $?\n"));
+    }
+
+    #[test]
+    fn terminal_notifier_script_monitors_visibility_until_the_notification_is_gone() {
+        let notification = sample_notification();
+
+        let script = terminal_notifier_focus_script(
+            &notification,
+            TERMINAL_NOTIFIER,
+            3600,
+            Some(Path::new("/tmp/herdr-focus-notify")),
+            CLICK,
+        );
+
+        assert!(script.contains("deadline=$(($(date +%s) + 3600))"));
+        assert!(script.contains(
+            "[ -n \"$('/opt/homebrew/bin/terminal-notifier' -list 'herdr-w1-p3' 2>/dev/null)\" ] || exit 0"
+        ));
+        assert!(script.contains("'/tmp/herdr-focus-notify' --check-pane-visibility 'w1:p3'"));
+        assert!(script.contains("'/opt/homebrew/bin/terminal-notifier' -remove 'herdr-w1-p3'"));
+    }
+
+    #[test]
+    fn click_command_carries_the_session_and_state_directory() {
+        let command = click_command(
+            "/usr/local/bin/herdr",
+            Path::new("/tmp/herdr-focus-notify"),
+            "w1:p3",
+            Some("/tmp/herdr session.sock"),
+            Path::new("/tmp/state"),
+        );
+
+        assert_eq!(
+            command,
+            "HERDR_BIN_PATH='/usr/local/bin/herdr' HERDR_SOCKET_PATH='/tmp/herdr session.sock' HERDR_PLUGIN_STATE_DIR='/tmp/state' '/tmp/herdr-focus-notify' --focus-pane 'w1:p3'"
+        );
+    }
+
+    #[test]
+    fn click_command_leaves_out_an_unknown_session() {
+        let command = click_command(
+            "/usr/local/bin/herdr",
+            Path::new("/tmp/herdr-focus-notify"),
+            "w1:p3",
+            None,
+            Path::new("/tmp/state"),
+        );
+
+        assert!(!command.contains("HERDR_SOCKET_PATH"));
     }
 
     #[test]
