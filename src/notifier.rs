@@ -11,6 +11,15 @@ pub(crate) enum NotifierKind {
     TerminalNotifier,
 }
 
+impl NotifierKind {
+    pub(crate) fn remove_option(self) -> &'static str {
+        match self {
+            NotifierKind::Alerter => "--remove",
+            NotifierKind::TerminalNotifier => "-remove",
+        }
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct Notifier {
     pub(crate) kind: NotifierKind,
@@ -21,7 +30,7 @@ pub(crate) struct Notifier {
 /// works does not change; terminal-notifier covers the installs without it.
 pub(crate) fn resolve_notifier() -> Result<Notifier, String> {
     let notifier = |kind, name| {
-        find_executable(name, homebrew_candidate_paths(name)).map(|bin| Notifier { kind, bin })
+        find_executable(name, notifier_candidate_paths(name)).map(|bin| Notifier { kind, bin })
     };
 
     notifier(NotifierKind::Alerter, "alerter")
@@ -60,16 +69,7 @@ pub(crate) fn remove_notification(pane_id: &str, notifier: &Notifier) -> io::Res
     }
 }
 
-impl NotifierKind {
-    pub(crate) fn remove_option(self) -> &'static str {
-        match self {
-            NotifierKind::Alerter => "--remove",
-            NotifierKind::TerminalNotifier => "-remove",
-        }
-    }
-}
-
-fn homebrew_candidate_paths(name: &str) -> Vec<PathBuf> {
+fn notifier_candidate_paths(name: &str) -> Vec<PathBuf> {
     let mut paths = vec![
         Path::new("/opt/homebrew/bin").join(name),
         Path::new("/usr/local/bin").join(name),
@@ -114,7 +114,7 @@ mod tests {
     #[test]
     fn notifier_candidates_include_common_homebrew_paths() {
         for name in ["alerter", "terminal-notifier"] {
-            let paths = homebrew_candidate_paths(name);
+            let paths = notifier_candidate_paths(name);
 
             assert!(paths.contains(&Path::new("/opt/homebrew/bin").join(name)));
             assert!(paths.contains(&Path::new("/usr/local/bin").join(name)));

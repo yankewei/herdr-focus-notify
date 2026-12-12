@@ -2,7 +2,7 @@
 
 ## Project Type
 
-A Rust CLI binary that runs as a **Herdr plugin** on macOS. It listens for Herdr's `pane.agent_status_changed` event and emits clickable macOS desktop notifications via `alerter`. Clicking a notification focuses the matching Herdr agent pane.
+A Rust CLI binary that runs as a **Herdr plugin** on macOS. It listens for Herdr's `pane.agent_status_changed` event and emits clickable macOS desktop notifications via `alerter` or `terminal-notifier`. Clicking a notification focuses the matching Herdr agent pane.
 
 The plugin manifest is in [`herdr-plugin.toml`](herdr-plugin.toml). The binary is built by Herdr itself using the command declared in that manifest.
 
@@ -46,7 +46,7 @@ There are no submodules, no external crates beyond serde/serde_json, and no buil
    - Only `blocked` and `done` statuses can produce notifications (they are the ones that need user action). There is no configuration to change this set.
    - The decision is one of `Skip`, `Send`, or `SendWithVisibilityMonitor`: `Skip` only when the target pane is focused **and** the frontmost macOS app matches the terminal bound to the pane's workspace (learned from `pane.focused` events); `SendWithVisibilityMonitor` when the pane is focused but the frontmost app differs from the bound terminal, so the notification auto-dismisses once the pane is seen; plain `Send` otherwise (including when the frontmost app or the binding is unknown), to avoid missing a state change.
    - `pane.focused` events bind the frontmost terminal to the pane's workspace (`learn_terminal_from_frontmost`), so the plugin works with zero configuration. Notification-originated focus events are marked and cannot overwrite the binding; obvious non-terminal bundle IDs are ignored as a defense in depth.
-   - Recognized agent names are matched to bundled local PNG icons and passed to `alerter` with `--app-icon`.
+   - Recognized agent names are matched to bundled local PNG icons and passed to `alerter` with `--app-icon`; `terminal-notifier` cannot show them.
    - Notification text is laid out like the Agent sidebar's own rows: the title is `{state} · {workspace label} · {tab label}`, the subtitle is the agent plus the pane's git state (`branch* · +inserted/-deleted`), and the message is the pane's terminal title. One `herdr agent get` supplies the skip decision and the pane's details (`pane_details()` in `src/focus.rs`); `workspace_label()` and `tab_label()` add the workspace label and tab label from `herdr workspace list` and `herdr tab get`, `worktree_branch()` takes the branch from `herdr worktree list --cwd`, and `src/git.rs` adds the line counts it changes versus `HEAD`. `pane_labels()` in `src/focus.rs` gathers all of that into a `PaneLabels`, and only for a notification that is going to be shown. The `agent get` and every lookup after it share one 2-second budget (`LOOKUP_BUDGET` in `src/main.rs`): each call is killed with its process group at the deadline, a call the budget no longer covers is skipped (an unanswered `agent get` sends rather than skips), and the git probe runs only once a branch is known. A stale `agent get` reply about another pane is discarded whole. An unnamed tab is shown by its number. A long branch is middle-truncated so it cannot push the counts off the subtitle's single line. Everything is best-effort: any field Herdr or git does not answer leaves the event's own message in place. The title, message, and subtitle reach `alerter` in the `--option=value` form, because a separate value that starts with `-` (a terminal title such as `-zsh`) is taken for an option and the notification is lost. Static status-specific copy remains the fallback, and `--test` is never enriched. The plugin still does not read or summarize pane contents, and does not ask Herdr to explain its detection.
 4. **Binary resolution**:
    - `herdr` is resolved from `HERDR_BIN_PATH`, then `PATH`, then hard-coded candidates (`~/.local/bin/herdr`, `/opt/homebrew/bin/herdr`, `/usr/local/bin/herdr`), defaulting to `"herdr"`.
@@ -62,7 +62,7 @@ There are no submodules, no external crates beyond serde/serde_json, and no buil
 
 ## Configuration
 
-The plugin is zero-config: as of 0.4.0 there is no `.env` file and no `HERDR_FOCUS_NOTIFY_*` variables. Notification statuses (`blocked`, `done`), the 3600-second auto-dismiss timeout, `alerter` auto-detection, per-workspace terminal activation, and the **Clear saved terminal bindings** action are built-in defaults.
+The plugin is zero-config: as of 0.4.0 there is no `.env` file and no `HERDR_FOCUS_NOTIFY_*` variables. Notification statuses (`blocked`, `done`), the 3600-second auto-dismiss timeout, notifier auto-detection (`alerter`, then `terminal-notifier`), per-workspace terminal activation, and the **Clear saved terminal bindings** action are built-in defaults.
 
 Three environment hooks remain for tests and unusual installs:
 
@@ -90,11 +90,11 @@ Bundled agent icons are extracted from `@lobehub/icons-static-png` (except `omp.
 - Unit tests are inline under each module's `#[cfg(test)] mod tests`; process-level CLI behavior lives under `tests/`.
 - Run with `cargo test`.
 - Tests cover JSON parsing, notification body construction, shell quoting, focus script generation, and skip logic.
-- Some runtime behavior (the real `lsappinfo` frontmost-app lookup, actual alerter invocation, `herdr agent get`, and the test-mode `herdr pane list`) cannot be exercised in CI and is only validated manually on macOS.
+- Some runtime behavior (the real `lsappinfo` frontmost-app lookup, actual alerter and terminal-notifier invocation, `herdr agent get`, and the test-mode `herdr pane list`) cannot be exercised in CI and is only validated manually on macOS.
 
 ## Important Gotchas
 
-- **macOS only**: The plugin manifest declares `platforms = ["macos"]`. The binary shells out to macOS-only tools (`lsappinfo` for the frontmost app, `open -b` for terminal activation, `alerter` for delivery); it will not behave correctly on other platforms.
+- **macOS only**: The plugin manifest declares `platforms = ["macos"]`. The binary shells out to macOS-only tools (`lsappinfo` for the frontmost app, `open -b` for terminal activation, `alerter` or `terminal-notifier` for delivery); it will not behave correctly on other platforms.
 - **No-event quiet path**: A normal plugin invocation without `HERDR_PLUGIN_EVENT_JSON` exits quietly with `0`. Real parsing, script, and notifier errors should surface through stderr and non-zero exit codes.
 - **Skip logic is conservative**: A notification is only suppressed when the plugin can *confirm* the pane is focused and the frontmost app is the terminal bound to the pane's workspace. Any ambiguity (a failed `lsappinfo` lookup, an unknown frontmost app, a missing binding) results in a notification being sent. The learned-terminal file lives in the state directory as `terminal-memory.json` and is deliberately excluded from the stale-file sweep. Every Herdr session runs its own plugin processes against that one state directory, and workspace ids are only unique within a session, so bindings are keyed by session (the injected `HERDR_SOCKET_PATH`, empty for manual runs) and then by workspace; a session prunes only its own bindings. Obvious non-terminal bundle IDs are treated as unbound when read.
 - **State directory hygiene**: Generated scripts are keyed by a hash of the pane ID, so repeated events for one pane reuse the same script path. A retention sweep removes stale generated scripts (30 days), focus-origin markers (15 seconds), crashed notifier temp files (24 hours), and `.cleared` focus markers (24 hours); it runs on `--cleanup` (including the Herdr startup hook) and opportunistically before each notification. Cleanup and the clear-bindings action also remove the old captured `open -b` line from scripts generated by earlier versions.
