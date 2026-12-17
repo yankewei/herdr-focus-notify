@@ -63,13 +63,14 @@ pub(crate) fn resolve_notifier() -> Result<Notifier, String> {
     })
 }
 
-/// alerter stays the first choice where it delivers, so an install that
-/// already works does not change. Where it does not, terminal-notifier goes
-/// first, and alerter is still used when it is the only one installed. An
+/// alerter is the first choice where it delivers and terminal-notifier where
+/// it does not; the other one is used when it is the only one installed. An
 /// unknown macOS version counts as one where alerter delivers.
 ///
-/// `PATH` is the user's own setup, so a notifier found there wins over one
-/// that exists only in a fallback location.
+/// Location outranks that preference: a notifier on `PATH` wins over one that
+/// exists only in a fallback location, even the preferred one. `PATH` is the
+/// user's own setup, and it is the only part of the lookup a process test can
+/// control, so this is what keeps those tests independent of the machine.
 fn select_notifier(
     macos_major_version: Option<u32>,
     find: impl Fn(NotifierKind, SearchLocation) -> Option<String>,
@@ -282,6 +283,21 @@ mod tests {
                 kind: NotifierKind::TerminalNotifier,
                 bin: "Path/terminal-notifier".to_string(),
             })
+        );
+    }
+
+    #[test]
+    fn a_silent_alerter_on_path_still_wins_over_a_terminal_notifier_in_a_fallback_location() {
+        let find = installed(&[
+            (NotifierKind::Alerter, SearchLocation::Path),
+            (NotifierKind::TerminalNotifier, SearchLocation::Fallback),
+        ]);
+
+        let notifier = select_notifier(MACOS_WHERE_ALERTER_IS_SILENT, find);
+
+        assert_eq!(
+            notifier.map(|notifier| notifier.kind),
+            Some(NotifierKind::Alerter)
         );
     }
 
