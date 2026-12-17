@@ -2,7 +2,7 @@
 
 All notable changes to `herdr-focus-notify` are documented here.
 
-## [Unreleased]
+## [0.9.0] - 2026-12-17
 
 ### Added
 
