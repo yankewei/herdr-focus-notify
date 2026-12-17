@@ -111,7 +111,7 @@ The `--test` action sends a real test notification so you can verify the whole p
 
 | Problem | What to check |
 |---|---|
-| No notification appears | Make sure `alerter` or `terminal-notifier` is installed and executable; they are auto-detected from `PATH` and common Homebrew locations. On macOS 27 and later alerter 26.5 runs but shows nothing: `brew install terminal-notifier`, which the plugin then uses instead. |
+| No notification appears | Make sure `alerter` or `terminal-notifier` is installed and executable; they are auto-detected from `PATH` and common Homebrew locations. On macOS 27 and later alerter 26.5 runs but shows nothing: `brew install terminal-notifier`. The plugin then uses it instead, unless alerter is on Herdr's `PATH` and terminal-notifier is not. |
 | Click brings the right terminal forward, but not the window or tab running Herdr | Window and tab selection works only in iTerm2 and in kitty with remote control enabled (see [Multiple terminal windows and tabs](#multiple-terminal-windows-and-tabs)). Other terminals only get app-level activation. |
 | Click does not bring forward the expected terminal | Use the **Clear saved terminal bindings** plugin action, then focus a pane once in the expected terminal. |
 | A workspace has a stale terminal binding | Use the **Clear saved terminal bindings** plugin action, then focus a pane once in the expected terminal. |

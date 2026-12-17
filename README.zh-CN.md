@@ -109,7 +109,7 @@ listen_on unix:/tmp/kitty
 
 | 问题 | 检查方式 |
 |---|---|
-| 没有收到通知 | 确认 `alerter` 或 `terminal-notifier` 已安装且可执行；插件从 `PATH` 和常见 Homebrew 路径自动查找。在 macOS 27 及更高版本上，alerter 26.5 能运行但不显示任何通知：执行 `brew install terminal-notifier`，插件随后会改用它。 |
+| 没有收到通知 | 确认 `alerter` 或 `terminal-notifier` 已安装且可执行；插件从 `PATH` 和常见 Homebrew 路径自动查找。在 macOS 27 及更高版本上，alerter 26.5 能运行但不显示任何通知：执行 `brew install terminal-notifier`，插件随后会改用它，除非 alerter 在 Herdr 的 `PATH` 中而 terminal-notifier 不在。 |
 | 激活了正确的终端，但不是运行 Herdr 的那个 window 或 tab | 只有 iTerm2 和开启远程控制的 kitty 支持选中 window 和 tab（见[多个终端 window 和 tab](#多个终端-window-和-tab)），其他终端只会激活 App。 |
 | 点击后没有激活预期终端 | 使用插件的“清除已保存终端绑定” action,然后在预期终端中手动聚焦一次 pane。 |
 | workspace 保存了错误的终端绑定 | 使用插件的“清除已保存终端绑定” action,然后在预期终端中手动聚焦一次 pane。 |
