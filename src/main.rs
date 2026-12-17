@@ -25,7 +25,7 @@ use focus::{
     frontmost_bundle_id, learn_terminal_from_frontmost, notification_decision, pane_details,
     pane_labels, should_clear_notification_on_focus, test_notification, NotificationDecision,
 };
-use notifier::{remove_notification, resolve_notifier_bin, send_notification};
+use notifier::{remove_notification, resolve_notifier, send_notification};
 use script::{rewrite_generated_scripts_without_activation, write_focus_script};
 use state::{
     cleanup_stale_state_files, clear_terminal_bindings, mark_notification_cleared,
@@ -121,10 +121,10 @@ fn run() -> Result<(), String> {
                 learn_terminal_from_frontmost(workspace, frontmost.as_deref());
 
                 if should_clear_notification_on_focus(workspace, frontmost.as_deref()) {
-                    let notifier_bin = resolve_notifier_bin()?;
+                    let notifier = resolve_notifier()?;
                     mark_notification_cleared(&pane_id)
                         .map_err(|err| format!("failed to mark notification as cleared: {err}"))?;
-                    remove_notification(&pane_id, &notifier_bin)
+                    remove_notification(&pane_id, &notifier)
                         .map_err(|err| format!("failed to remove notification: {err}"))?;
                 }
 
@@ -172,7 +172,7 @@ fn run() -> Result<(), String> {
 
     // Resolved before the lookups behind the text, so an install without a
     // notifier fails without paying for them.
-    let notifier_bin = resolve_notifier_bin()?;
+    let notifier = resolve_notifier()?;
 
     // `--test` deliberately keeps its own copy: it describes the plugin rather
     // than a pane, and it is the text a user reads while checking their setup
@@ -188,7 +188,7 @@ fn run() -> Result<(), String> {
     let script_path = write_focus_script(
         &notification,
         &herdr_bin,
-        &notifier_bin,
+        &notifier,
         notification_decision == NotificationDecision::SendWithVisibilityMonitor,
         action == CliAction::Test,
     )

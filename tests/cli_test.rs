@@ -14,10 +14,11 @@ use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 /// Running the suite inside Herdr would otherwise leak the shell's session
-/// socket into every test; tests that need one set it themselves.
+/// sockets into every test; tests that need one set it themselves.
 fn binary() -> Command {
     let mut command = Command::new(env!("CARGO_BIN_EXE_herdr-focus-notify"));
     command.env_remove("HERDR_SOCKET_PATH");
+    command.env_remove("HERDR_CLIENT_SOCKET_PATH");
     command
 }
 
@@ -70,7 +71,7 @@ fn focus_event_removes_notification_for_foreground_terminal() {
     );
 
     let notifier_log = temp_dir.join("notifier.log");
-    let path = path_with_temp_dir(&temp_dir);
+    let path = fake_bin_path(&temp_dir);
     let output = binary()
         .env("HERDR_PLUGIN_EVENT", "pane.focused")
         .env(
@@ -110,7 +111,7 @@ fn focus_event_learns_terminal_from_cfbundleidentifier() {
             r#"{"event":"pane.focused","data":{"pane_id":"w1:p2"}}"#,
         )
         .env("HERDR_PLUGIN_STATE_DIR", &state_dir)
-        .env("PATH", path_with_temp_dir(&temp_dir))
+        .env("PATH", fake_bin_path(&temp_dir))
         .output()
         .unwrap();
 
@@ -149,7 +150,7 @@ fn visible_focused_pane_removes_its_pending_notification() {
 
     let notifier_log = temp_dir.join("notifier.log");
     let remove_signal = temp_dir.join("removed");
-    let path = path_with_temp_dir(&temp_dir);
+    let path = fake_bin_path(&temp_dir);
 
     // Zero configuration: establish the w1 binding first via a real
     // pane.focused event while the fake frontmost app is the terminal.
@@ -220,7 +221,7 @@ fn test_mode_notifies_even_when_pane_is_visible_and_status_filtered() {
     );
 
     let notifier_log = temp_dir.join("notifier.log");
-    let path = path_with_temp_dir(&temp_dir);
+    let path = fake_bin_path(&temp_dir);
     let output = binary()
         .arg("--test")
         // A filter that excludes the hardcoded test status must not suppress
@@ -263,7 +264,7 @@ fn normal_notification_names_the_pane_and_never_requests_an_explanation() {
     let notifier_log = write_logging_notifier(&temp_dir);
     let herdr_log = temp_dir.join("herdr.log");
     let git_log = temp_dir.join("git.log");
-    let path = path_with_temp_dir(&temp_dir);
+    let path = fake_bin_path(&temp_dir);
     let output = binary()
         .env("HERDR_PLUGIN_EVENT", "pane.agent_status_changed")
         .env(
@@ -326,7 +327,7 @@ fn a_hanging_worktree_lookup_delays_the_notification_by_the_budget_at_most() {
 
     let notifier_log = write_logging_notifier(&temp_dir);
     let git_log = temp_dir.join("git.log");
-    let path = path_with_temp_dir(&temp_dir);
+    let path = fake_bin_path(&temp_dir);
     let started = std::time::Instant::now();
     let output = binary()
         .env("HERDR_PLUGIN_EVENT", "pane.agent_status_changed")
@@ -378,7 +379,7 @@ fn a_hanging_agent_lookup_still_sends_the_notification_within_the_budget() {
 
     let notifier_log = write_logging_notifier(&temp_dir);
     let herdr_log = temp_dir.join("herdr.log");
-    let path = path_with_temp_dir(&temp_dir);
+    let path = fake_bin_path(&temp_dir);
     let started = std::time::Instant::now();
     let output = binary()
         .env("HERDR_PLUGIN_EVENT", "pane.agent_status_changed")
@@ -442,7 +443,7 @@ fn unfocused_pane_does_not_start_a_visibility_monitor() {
     );
 
     let notifier_log = temp_dir.join("notifier.log");
-    let path = path_with_temp_dir(&temp_dir);
+    let path = fake_bin_path(&temp_dir);
     let output = binary()
         .env("HERDR_PLUGIN_EVENT", "pane.agent_status_changed")
         .env(
@@ -540,13 +541,12 @@ fn wait_for_notifier_output(notifier_log: &Path) -> String {
     String::new()
 }
 
+/// A `PATH` of the test's fake executables and the system tools only. The
+/// plugin takes a notifier on `PATH` ahead of any other, so the fake one is
+/// used whichever notifiers the machine has installed.
 #[cfg(unix)]
-fn path_with_temp_dir(temp_dir: &Path) -> String {
-    format!(
-        "{}:{}",
-        temp_dir.display(),
-        std::env::var("PATH").unwrap_or_default()
-    )
+fn fake_bin_path(temp_dir: &Path) -> String {
+    format!("{}:/usr/bin:/bin", temp_dir.display())
 }
 
 #[cfg(unix)]
@@ -658,7 +658,7 @@ fn focus_click_targets_an_arbitrary_pane_through_the_socket_api() {
         .env("HERDR_SOCKET_PATH", &socket_path)
         .env("HERDR_PLUGIN_STATE_DIR", temp_dir.join("state"))
         .env("OPEN_LOG", &open_log)
-        .env("PATH", path_with_temp_dir(&temp_dir))
+        .env("PATH", fake_bin_path(&temp_dir))
         .output()
         .unwrap();
     socket_handle.join().unwrap();
@@ -690,7 +690,7 @@ fn focus_click_reports_a_missing_plugin_socket() {
         .args(["--focus-pane", "w2:p7"])
         .env_remove("HERDR_SOCKET_PATH")
         .env("HERDR_PLUGIN_STATE_DIR", temp_dir.join("state"))
-        .env("PATH", path_with_temp_dir(&temp_dir))
+        .env("PATH", fake_bin_path(&temp_dir))
         .output()
         .unwrap();
 
@@ -727,7 +727,7 @@ fn focus_click_reports_socket_api_failures() {
             .args(["--focus-pane", "w2:p7"])
             .env("HERDR_SOCKET_PATH", &socket_path)
             .env("HERDR_PLUGIN_STATE_DIR", temp_dir.join("state"))
-            .env("PATH", path_with_temp_dir(&temp_dir))
+            .env("PATH", fake_bin_path(&temp_dir))
             .output()
             .unwrap();
         socket_handle.join().unwrap();
@@ -774,7 +774,7 @@ fn focus_click_reports_a_socket_that_never_answers() {
         .args(["--focus-pane", "w2:p7"])
         .env("HERDR_SOCKET_PATH", &socket_path)
         .env("HERDR_PLUGIN_STATE_DIR", temp_dir.join("state"))
-        .env("PATH", path_with_temp_dir(&temp_dir))
+        .env("PATH", fake_bin_path(&temp_dir))
         .output()
         .unwrap();
     let elapsed = started.elapsed();
@@ -840,7 +840,7 @@ esac
         .env("HERDR_PLUGIN_STATE_DIR", temp_dir.join("state"))
         .env("NOTIFIER_LOG", &notifier_log)
         .env("OPEN_LOG", &open_log)
-        .env("PATH", path_with_temp_dir(&temp_dir))
+        .env("PATH", fake_bin_path(&temp_dir))
         .output()
         .unwrap();
     socket_handle.join().unwrap();
@@ -856,6 +856,251 @@ esac
     let notifier_args = fs::read_to_string(notifier_log).unwrap();
     assert!(notifier_args.contains("Focus notification test\n"));
     assert!(notifier_args.contains("Click to return to this Herdr pane.\n"));
+    fs::remove_dir_all(temp_dir).unwrap();
+}
+
+#[cfg(unix)]
+#[test]
+fn terminal_notifier_click_focuses_the_pane_from_outside_the_plugin_environment() {
+    let temp_dir = temp_test_dir();
+    let herdr = temp_dir.join("herdr");
+    let notifier_log = temp_dir.join("notifier.log");
+    let open_log = temp_dir.join("open.log");
+    write_executable(
+        &herdr,
+        r#"#!/bin/sh
+case "$1 $2" in
+  'pane list') echo '{"result":{"panes":[{"focused":true,"pane_id":"w2:p7"}]}}' ;;
+  'agent get') echo '{"result":{"agent":{"focused":false,"pane_id":"w2:p7"}}}' ;;
+  *) exit 1 ;;
+esac
+"#,
+    );
+    // macOS runs a clicked notification's command from the notification, with
+    // none of the plugin's variables, so the fake clicks the same way.
+    write_executable(
+        &temp_dir.join("terminal-notifier"),
+        &format!(
+            "#!/bin/sh\nprintf '%s\\n' \"$@\" > '{log}'\nwhile [ $# -gt 0 ]; do\n  [ \"$1\" != -execute ] || env -i PATH=\"$PATH\" /bin/sh -c \"$2\"\n  shift\ndone\n",
+            log = notifier_log.display()
+        ),
+    );
+    write_executable(
+        &temp_dir.join("open"),
+        &format!(
+            "#!/bin/sh\nprintf '%s\\n' \"$*\" > '{}'\n",
+            open_log.display()
+        ),
+    );
+    write_executable(&temp_dir.join("lsappinfo"), "#!/bin/sh\nexit 1\n");
+    let (socket_path, socket_handle) = focus_socket(
+        "w2:p7",
+        r#"{"id":"herdr-focus-notify:focus","result":{"type":"pane_info","pane":{"pane_id":"w2:p7","workspace_id":"w2"}}}"#,
+    );
+    write_terminal_binding(
+        &temp_dir.join("state"),
+        &socket_path,
+        "w2",
+        "com.example.terminal",
+    );
+
+    let output = binary()
+        .arg("--test")
+        .env("HERDR_BIN_PATH", &herdr)
+        .env("HERDR_SOCKET_PATH", &socket_path)
+        .env("HERDR_PLUGIN_STATE_DIR", temp_dir.join("state"))
+        .env("HOME", &temp_dir)
+        .env("PATH", fake_bin_path(&temp_dir))
+        .output()
+        .unwrap();
+
+    socket_handle.join().unwrap();
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert_eq!(
+        fs::read_to_string(open_log).unwrap(),
+        "-b com.example.terminal\n"
+    );
+    let notifier_args = fs::read_to_string(notifier_log).unwrap();
+    assert!(notifier_args.contains("-title\n\\Focus notification test\n"));
+    assert!(notifier_args.contains("-message\n\\Click to return to this Herdr pane.\n"));
+    assert!(notifier_args.contains("-group\nherdr-w2-p7\n"));
+    assert!(!notifier_args.contains("-action"));
+    fs::remove_dir_all(temp_dir).unwrap();
+}
+
+/// kitty is the bound terminal because selecting its window starts the lookup
+/// of the session's clients. The fake `lsof` that lookup runs records the
+/// client socket its caller, the clicked notification's command, was given.
+#[cfg(unix)]
+#[test]
+fn terminal_notifier_click_looks_for_session_clients_on_the_configured_client_socket() {
+    let temp_dir = temp_test_dir();
+    let herdr = temp_dir.join("herdr");
+    let client_lookup_log = temp_dir.join("client-lookup.log");
+    let client_socket = temp_dir.join("configured client.sock");
+    write_executable(
+        &herdr,
+        r#"#!/bin/sh
+case "$1 $2" in
+  'pane list') echo '{"result":{"panes":[{"focused":true,"pane_id":"w2:p7"}]}}' ;;
+  'agent get') echo '{"result":{"agent":{"focused":false,"pane_id":"w2:p7"}}}' ;;
+  *) exit 1 ;;
+esac
+"#,
+    );
+    write_executable(
+        &temp_dir.join("terminal-notifier"),
+        "#!/bin/sh\nwhile [ $# -gt 0 ]; do\n  [ \"$1\" != -execute ] || env -i PATH=\"$PATH\" /bin/sh -c \"$2\"\n  shift\ndone\n",
+    );
+    write_executable(
+        &temp_dir.join("lsof"),
+        &format!(
+            "#!/bin/sh\nprintf '%s\\n' \"$HERDR_CLIENT_SOCKET_PATH\" > '{}'\n",
+            client_lookup_log.display()
+        ),
+    );
+    write_executable(&temp_dir.join("open"), "#!/bin/sh\nexit 0\n");
+    write_executable(&temp_dir.join("lsappinfo"), "#!/bin/sh\nexit 1\n");
+    let (socket_path, socket_handle) = focus_socket(
+        "w2:p7",
+        r#"{"id":"herdr-focus-notify:focus","result":{"type":"pane_info","pane":{"pane_id":"w2:p7","workspace_id":"w2"}}}"#,
+    );
+    write_terminal_binding(
+        &temp_dir.join("state"),
+        &socket_path,
+        "w2",
+        "net.kovidgoyal.kitty",
+    );
+
+    let output = binary()
+        .arg("--test")
+        .env("HERDR_BIN_PATH", &herdr)
+        .env("HERDR_SOCKET_PATH", &socket_path)
+        .env("HERDR_CLIENT_SOCKET_PATH", &client_socket)
+        .env("HERDR_PLUGIN_STATE_DIR", temp_dir.join("state"))
+        .env("HOME", &temp_dir)
+        .env("PATH", fake_bin_path(&temp_dir))
+        .output()
+        .unwrap();
+
+    socket_handle.join().unwrap();
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert_eq!(
+        fs::read_to_string(client_lookup_log).unwrap(),
+        format!("{}\n", client_socket.display())
+    );
+    fs::remove_dir_all(temp_dir).unwrap();
+}
+
+#[cfg(unix)]
+#[test]
+fn visible_focused_pane_removes_its_pending_terminal_notifier_notification() {
+    let temp_dir = temp_test_dir();
+    let frontmost_state = temp_dir.join("frontmost-bundle-id");
+    let notifier_log = temp_dir.join("notifier.log");
+    let remove_signal = temp_dir.join("removed");
+    let path = fake_bin_path(&temp_dir);
+    write_state_frontmost(&temp_dir);
+    let herdr = temp_dir.join("herdr");
+    write_executable(
+        &herdr,
+        "#!/bin/sh\nif [ \"$1\" = \"agent\" ] && [ \"$2\" = \"get\" ]; then\n  printf '%s\\n' '{\"result\":{\"agent\":{\"focused\":true,\"pane_id\":\"w1:p2\"}}}'\nelse\n  printf '%s\\n' '{\"result\":{\"panes\":[{\"focused\":true,\"pane_id\":\"w1:p2\"}]}}'\nfi\n",
+    );
+    // Posting returns at once, as the real terminal-notifier does; the
+    // notification then stays listed until it is removed.
+    write_executable(
+        &temp_dir.join("terminal-notifier"),
+        "#!/bin/sh\nprintf '%s\\n' \"$@\" >> \"$NOTIFIER_LOG\"\ncase \"$1\" in\n  -remove) touch \"$REMOVE_SIGNAL\" ;;\n  -list) [ -e \"$REMOVE_SIGNAL\" ] || printf 'herdr-w1-p2\\tdelivered\\n' ;;\nesac\nexit 0\n",
+    );
+    fs::write(&frontmost_state, "com.example.terminal\n").unwrap();
+    let learn = binary()
+        .env("HERDR_PLUGIN_EVENT", "pane.focused")
+        .env(
+            "HERDR_PLUGIN_EVENT_JSON",
+            r#"{"event":"pane.focused","data":{"pane_id":"w1:p2"}}"#,
+        )
+        .env("HERDR_PLUGIN_STATE_DIR", temp_dir.join("state"))
+        .env("FRONTMOST_STATE", &frontmost_state)
+        .env("HOME", &temp_dir)
+        .env("PATH", &path)
+        .output()
+        .unwrap();
+    assert!(learn.status.success());
+    fs::write(&frontmost_state, "com.example.other\n").unwrap();
+
+    let child = binary()
+        .arg("--test")
+        .env("HERDR_BIN_PATH", &herdr)
+        .env("HERDR_PLUGIN_STATE_DIR", temp_dir.join("state"))
+        .env("FRONTMOST_STATE", &frontmost_state)
+        .env("NOTIFIER_LOG", &notifier_log)
+        .env("REMOVE_SIGNAL", &remove_signal)
+        .env("HOME", &temp_dir)
+        .env("PATH", path)
+        .spawn()
+        .unwrap();
+    for _ in 0..500 {
+        if notifier_log.exists() {
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    }
+    fs::write(&frontmost_state, "com.example.terminal\n").unwrap();
+    let output = child.wait_with_output().unwrap();
+
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let notifier_output = fs::read_to_string(&notifier_log).unwrap_or_default();
+    assert!(notifier_output.contains("-execute\n"));
+    assert!(!notifier_output.contains("HERDR_SOCKET_PATH"));
+    assert!(notifier_output.contains("-remove\nherdr-w1-p2\n"));
+    fs::remove_dir_all(temp_dir).unwrap();
+}
+
+#[cfg(unix)]
+#[test]
+fn focus_event_removes_a_terminal_notifier_notification() {
+    let temp_dir = temp_test_dir();
+    let notifier_log = temp_dir.join("notifier.log");
+    write_fixed_frontmost(&temp_dir, "com.example.terminal");
+    write_executable(
+        &temp_dir.join("terminal-notifier"),
+        "#!/bin/sh\nprintf '%s\\n' \"$@\" > \"$NOTIFIER_LOG\"\n",
+    );
+
+    let output = binary()
+        .env("HERDR_PLUGIN_EVENT", "pane.focused")
+        .env(
+            "HERDR_PLUGIN_EVENT_JSON",
+            r#"{"event":"pane.focused","data":{"pane_id":"w1:p2"}}"#,
+        )
+        .env("HERDR_PLUGIN_STATE_DIR", temp_dir.join("state"))
+        .env("NOTIFIER_LOG", &notifier_log)
+        .env("HOME", &temp_dir)
+        .env("PATH", fake_bin_path(&temp_dir))
+        .output()
+        .unwrap();
+
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert_eq!(
+        fs::read_to_string(&notifier_log).unwrap(),
+        "-remove\nherdr-w1-p2\n"
+    );
     fs::remove_dir_all(temp_dir).unwrap();
 }
 
@@ -880,7 +1125,7 @@ fn focus_click_without_terminal_binding_does_not_activate_or_focus() {
         .env("HERDR_PLUGIN_STATE_DIR", temp_dir.join("state"))
         .env("HERDR_LOG", &herdr_log)
         .env("OPEN_LOG", &open_log)
-        .env("PATH", path_with_temp_dir(&temp_dir))
+        .env("PATH", fake_bin_path(&temp_dir))
         .output()
         .unwrap();
 
@@ -910,7 +1155,7 @@ fn notification_focus_does_not_overwrite_existing_terminal_binding() {
         .env("HERDR_SOCKET_PATH", &socket_path)
         .env("HERDR_PLUGIN_STATE_DIR", &state_dir)
         .env("FRONTMOST_STATE", &frontmost_state)
-        .env("PATH", path_with_temp_dir(&temp_dir))
+        .env("PATH", fake_bin_path(&temp_dir))
         .output()
         .unwrap();
     socket_handle.join().unwrap();
@@ -929,7 +1174,7 @@ fn notification_focus_does_not_overwrite_existing_terminal_binding() {
             r#"{"event":"pane.focused","data":{"pane_id":"w1:p2"}}"#,
         )
         .env("FRONTMOST_STATE", &frontmost_state)
-        .env("PATH", path_with_temp_dir(&temp_dir))
+        .env("PATH", fake_bin_path(&temp_dir))
         .output()
         .unwrap();
     assert!(
@@ -980,7 +1225,7 @@ esac
                 format!(r#"{{"event":"pane.focused","data":{{"pane_id":"{pane}"}}}}"#),
             )
             .env("FRONTMOST_STATE", &frontmost_state)
-            .env("PATH", path_with_temp_dir(&temp_dir))
+            .env("PATH", fake_bin_path(&temp_dir))
             .output()
             .unwrap();
         assert!(
@@ -999,7 +1244,7 @@ esac
         .env("HERDR_BIN_PATH", &herdr)
         .env("HERDR_SOCKET_PATH", "/tmp/a/herdr.sock")
         .env("HERDR_PLUGIN_STATE_DIR", &state_dir)
-        .env("PATH", path_with_temp_dir(&temp_dir))
+        .env("PATH", fake_bin_path(&temp_dir))
         .output()
         .unwrap();
     assert!(
@@ -1042,7 +1287,7 @@ fn obvious_non_terminal_does_not_overwrite_existing_terminal_binding() {
             r#"{"event":"pane.focused","data":{"pane_id":"w1:p2"}}"#,
         )
         .env("FRONTMOST_STATE", &frontmost_state)
-        .env("PATH", path_with_temp_dir(&temp_dir))
+        .env("PATH", fake_bin_path(&temp_dir))
         .output()
         .unwrap();
 

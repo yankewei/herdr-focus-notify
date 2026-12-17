@@ -2,6 +2,12 @@
 
 All notable changes to `herdr-focus-notify` are documented here.
 
+## [Unreleased]
+
+### Added
+
+- terminal-notifier 3.x as a second notifier. alerter 26.5 cannot deliver notifications on macOS 27, so the plugin showed nothing there: on macOS 27 and later terminal-notifier is used when it is installed, and on earlier releases when alerter is not. A notifier on `PATH` is used ahead of one found only in the common Homebrew locations. With terminal-notifier the focus command is stored in the notification (`-execute`) together with the Herdr session and state directory it needs, and macOS runs it for exactly the notification that was clicked; no process waits for the click. Text that starts with `-`, `[`, `(`, `{`, `"` or `<` is escaped so terminal-notifier does not reject it. Agent icons and the one-hour auto-dismiss are alerter-only.
+
 ## [0.8.1] - 2026-10-29
 
 ### Added
