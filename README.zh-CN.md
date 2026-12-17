@@ -28,7 +28,7 @@ brew install vjeantet/tap/alerter
 brew install terminal-notifier
 ```
 
-两者都已安装时使用 alerter。在 macOS 27 及更高版本上，alerter 26.5 无法送达通知，请安装 terminal-notifier 并卸载 alerter。两者的差异见[通知程序](#通知程序)。
+两者都已安装时，macOS 26 及更早版本使用 alerter；macOS 27 及更高版本使用 terminal-notifier，因为 alerter 26.5 在这些版本上无法送达通知。两者的差异见[通知程序](#通知程序)。
 
 ### 2. 安装插件
 
@@ -49,13 +49,13 @@ herdr plugin link .
 
 插件**零配置开箱即用**。当你第一次在 Herdr 中聚焦 pane 时,插件会把当时最前面的终端绑定到该 pane 所在的 workspace,之后用它来在点击通知时激活终端、判断你是否正在查看对应 pane。每个 workspace 独立绑定(不同 Herdr session 的绑定也互相独立)——你在 kitty 里用完,换到 Ghostty 继续同一个 pane,点击通知就会激活 Ghostty。点击通知时，即使浏览器或其它 App 在前台，也不会改变已有绑定。
 
-你不需要创建任何配置文件。唯一的外部依赖是通知程序（`alerter` 或 `terminal-notifier`），插件会从 `PATH` 和常见 Homebrew 路径自动查找。
+你不需要创建任何配置文件。唯一的外部依赖是通知程序（`alerter` 或 `terminal-notifier`），插件会从 `PATH` 和常见 Homebrew 路径自动查找。`PATH` 中的通知程序优先于只存在于这些路径中的通知程序。
 
 ### 通知程序
 
 | | alerter | terminal-notifier |
 |---|---|---|
-| 何时使用 | 已安装时 | 未安装 alerter 时 |
+| 两者都已安装时 | macOS 26 及更早版本 | macOS 27 及更高版本 |
 | 点击 | **Focus** 按钮或通知本身 | 通知本身 |
 | Agent 图标 | 每个 agent 的内置图标 | terminal-notifier 自身的图标（macOS 已不允许工具替换图标） |
 | 未点击的通知 | 一小时后自动消失 | 留在通知中心，直到你回到该 pane 或手动清除 |
@@ -103,13 +103,13 @@ listen_on unix:/tmp/kitty
 - 如果 pane 已聚焦且最前面的 App 是该 workspace 绑定的终端,通知会被跳过。
 - 如果通知到达时你不在该终端,切回绑定终端后通知会在几秒内自动移除。
 
-`--test` 会发送一条真实测试通知(超时上限 10 秒),可以完整验证整条链路。
+`--test` 会发送一条真实测试通知，可以完整验证整条链路。使用 alerter 时它会在 10 秒后消失；使用 terminal-notifier 时它会留在通知中心，直到你点击或清除它。
 
 ## 排查问题
 
 | 问题 | 检查方式 |
 |---|---|
-| 没有收到通知 | 确认 `alerter` 或 `terminal-notifier` 已安装且可执行；插件从 `PATH` 和常见 Homebrew 路径自动查找。在 macOS 27 及更高版本上，alerter 26.5 能运行但不显示任何通知：请卸载它并执行 `brew install terminal-notifier`。 |
+| 没有收到通知 | 确认 `alerter` 或 `terminal-notifier` 已安装且可执行；插件从 `PATH` 和常见 Homebrew 路径自动查找。在 macOS 27 及更高版本上，alerter 26.5 能运行但不显示任何通知：执行 `brew install terminal-notifier`，插件随后会改用它。 |
 | 激活了正确的终端，但不是运行 Herdr 的那个 window 或 tab | 只有 iTerm2 和开启远程控制的 kitty 支持选中 window 和 tab（见[多个终端 window 和 tab](#多个终端-window-和-tab)），其他终端只会激活 App。 |
 | 点击后没有激活预期终端 | 使用插件的“清除已保存终端绑定” action,然后在预期终端中手动聚焦一次 pane。 |
 | workspace 保存了错误的终端绑定 | 使用插件的“清除已保存终端绑定” action,然后在预期终端中手动聚焦一次 pane。 |

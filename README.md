@@ -28,7 +28,7 @@ brew install vjeantet/tap/alerter
 brew install terminal-notifier
 ```
 
-alerter is used when both are installed. On macOS 27 and later, alerter 26.5 cannot deliver notifications, so install terminal-notifier there and remove alerter. See [Notifiers](#notifiers) for what differs between the two.
+With both installed, alerter is used on macOS 26 and earlier, and terminal-notifier on macOS 27 and later, where alerter 26.5 cannot deliver notifications. See [Notifiers](#notifiers) for what differs between the two.
 
 ### 2. Install the plugin
 
@@ -49,13 +49,13 @@ herdr plugin link .
 
 The plugin works with **zero configuration**. The first time you focus a pane in Herdr, the plugin binds the frontmost terminal to that pane's workspace, then uses it to activate the terminal on click and to recognise when you are already looking at a pane. Bindings are per-workspace, and kept separately for each Herdr session: switch from kitty to Ghostty and keep working on the same pane, and clicking a notification activates Ghostty. A notification click never changes the binding, even when the browser or another app is frontmost during the click.
 
-No configuration files needed. The only external dependency is the notifier, alerter or terminal-notifier, auto-detected from `PATH` and common Homebrew locations.
+No configuration files needed. The only external dependency is the notifier, alerter or terminal-notifier, auto-detected from `PATH` and common Homebrew locations. A notifier on `PATH` is used ahead of one found only in those locations.
 
 ### Notifiers
 
 | | alerter | terminal-notifier |
 |---|---|---|
-| Chosen when | installed | alerter is not installed |
+| Used when both are installed | macOS 26 and earlier | macOS 27 and later |
 | Click | **Focus** button or the notification itself | the notification itself |
 | Agent icon | bundled icon per agent | terminal-notifier's own icon (macOS no longer lets a tool override it) |
 | Unclicked notification | dismissed after an hour | stays in Notification Center until you return to the pane or clear it |
@@ -105,13 +105,13 @@ If the pane was already active when the notification arrived, returning to that 
 - A notification is skipped when the pane is already focused **and** the frontmost app is the terminal bound to its workspace (learned automatically).
 - If you are elsewhere when the pane becomes active, the notification auto-removes within a few seconds once you switch back to the bound terminal.
 
-The `--test` action sends a real test notification (capped at 10 seconds) so you can verify the whole pipeline.
+The `--test` action sends a real test notification so you can verify the whole pipeline. With alerter it is dismissed after 10 seconds; with terminal-notifier it stays in Notification Center until you click or clear it.
 
 ## Troubleshooting
 
 | Problem | What to check |
 |---|---|
-| No notification appears | Make sure `alerter` or `terminal-notifier` is installed and executable; they are auto-detected from `PATH` and common Homebrew locations. On macOS 27 and later alerter 26.5 runs but shows nothing: remove it and `brew install terminal-notifier`. |
+| No notification appears | Make sure `alerter` or `terminal-notifier` is installed and executable; they are auto-detected from `PATH` and common Homebrew locations. On macOS 27 and later alerter 26.5 runs but shows nothing: `brew install terminal-notifier`, which the plugin then uses instead. |
 | Click brings the right terminal forward, but not the window or tab running Herdr | Window and tab selection works only in iTerm2 and in kitty with remote control enabled (see [Multiple terminal windows and tabs](#multiple-terminal-windows-and-tabs)). Other terminals only get app-level activation. |
 | Click does not bring forward the expected terminal | Use the **Clear saved terminal bindings** plugin action, then focus a pane once in the expected terminal. |
 | A workspace has a stale terminal binding | Use the **Clear saved terminal bindings** plugin action, then focus a pane once in the expected terminal. |

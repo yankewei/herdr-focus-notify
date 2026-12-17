@@ -13,10 +13,14 @@ use crate::state::{
 };
 use crate::util::shell_quote;
 
-/// How long an unclicked notification stays up (seconds) before alerter
-/// auto-dismisses it; 0 would keep it forever. terminal-notifier has no
+/// How long an unclicked notification is looked after (seconds). alerter
+/// auto-dismisses it then; 0 would keep it forever. terminal-notifier has no
 /// auto-dismiss, so there it only bounds the visibility monitor.
-const ALERTER_TIMEOUT_SECS: u64 = 3600;
+const NOTIFICATION_TIMEOUT_SECS: u64 = 3600;
+
+/// Asking terminal-notifier whether a notification still exists launches its
+/// app bundle, so the visibility monitor asks on every fifth poll only.
+const TERMINAL_NOTIFIER_LISTING_INTERVAL_POLLS: u64 = 5;
 
 pub(crate) fn write_focus_script(
     notification: &FocusNotification,
@@ -34,9 +38,9 @@ pub(crate) fn write_focus_script(
     let _ = prune_stale_workspace_bindings(herdr_bin);
 
     let timeout_secs = if test_mode {
-        test_timeout_secs(ALERTER_TIMEOUT_SECS)
+        test_timeout_secs(NOTIFICATION_TIMEOUT_SECS)
     } else {
-        ALERTER_TIMEOUT_SECS
+        NOTIFICATION_TIMEOUT_SECS
     };
 
     let mut hasher = DefaultHasher::new();
@@ -44,6 +48,11 @@ pub(crate) fn write_focus_script(
 
     let script_path = state_dir.join(format!("focus-{:016x}.sh", hasher.finish()));
     let executable_path = env::current_exe()?;
+    let click_command = click_command(
+        &click_environment(herdr_bin, &state_dir),
+        &executable_path,
+        &notification.pane_id,
+    );
     let script = focus_script_content_with_timeout(
         notification,
         herdr_bin,
@@ -51,6 +60,7 @@ pub(crate) fn write_focus_script(
         timeout_secs,
         monitor_visibility.then_some(executable_path.as_path()),
         &executable_path,
+        &click_command,
     );
 
     fs::write(&script_path, script)?;
@@ -66,6 +76,7 @@ fn focus_script_content_with_timeout(
     timeout_secs: u64,
     executable_path: Option<&Path>,
     focus_binary: &Path,
+    click_command: &str,
 ) -> String {
     let workspace = crate::util::workspace_of(&notification.pane_id);
     // The visibility monitor needs a terminal it can match the frontmost app
@@ -90,13 +101,7 @@ fn focus_script_content_with_timeout(
             &notifier.bin,
             timeout_secs,
             visibility_check_binary,
-            &click_command(
-                herdr_bin,
-                focus_binary,
-                &notification.pane_id,
-                env::var("HERDR_SOCKET_PATH").ok().as_deref(),
-                &plugin_state_dir(),
-            ),
+            click_command,
         ),
     }
 }
@@ -217,24 +222,33 @@ fn terminal_notifier_text_arg(option: &str, text: &str) -> String {
     format!(" -{option} {}", shell_quote(&format!("\\{text}")))
 }
 
+/// What `--focus-pane` reads from the plugin's environment: the Herdr binary,
+/// the session's sockets where Herdr provides them, and the state directory.
+fn click_environment(herdr_bin: &str, state_dir: &Path) -> Vec<(&'static str, String)> {
+    let mut environment = vec![("HERDR_BIN_PATH", herdr_bin.to_string())];
+    environment.extend(
+        ["HERDR_SOCKET_PATH", "HERDR_CLIENT_SOCKET_PATH"]
+            .into_iter()
+            .filter_map(|name| Some((name, env::var(name).ok()?))),
+    );
+    environment.push((
+        "HERDR_PLUGIN_STATE_DIR",
+        state_dir.to_string_lossy().into_owned(),
+    ));
+    environment
+}
+
 /// The command terminal-notifier runs when its notification is clicked. macOS
 /// starts it from the notification, outside the plugin's environment, so the
-/// Herdr session and the state directory travel inside the command.
-fn click_command(
-    herdr_bin: &str,
-    focus_binary: &Path,
-    pane_id: &str,
-    socket_path: Option<&str>,
-    state_dir: &Path,
-) -> String {
-    let socket_env = socket_path
-        .map(|path| format!("HERDR_SOCKET_PATH={} ", shell_quote(path)))
-        .unwrap_or_default();
+/// environment `--focus-pane` needs travels inside the command.
+fn click_command(environment: &[(&str, String)], focus_binary: &Path, pane_id: &str) -> String {
+    let assignments: String = environment
+        .iter()
+        .map(|(name, value)| format!("{name}={} ", shell_quote(value)))
+        .collect();
 
     format!(
-        "HERDR_BIN_PATH={herdr} {socket_env}HERDR_PLUGIN_STATE_DIR={state_dir} {focus_binary} --focus-pane {pane}",
-        herdr = shell_quote(herdr_bin),
-        state_dir = shell_quote(&state_dir.to_string_lossy()),
+        "{assignments}{focus_binary} --focus-pane {pane}",
         focus_binary = shell_quote(&focus_binary.to_string_lossy()),
         pane = shell_quote(pane_id),
     )
@@ -271,7 +285,7 @@ fn terminal_notifier_focus_script(
 
     if let Some(binary) = visibility_check_binary {
         script.push_str(&format!(
-            "deadline=$(($(date +%s) + {monitor_secs}))\nwhile [ \"$(date +%s)\" -lt \"$deadline\" ]; do\n  sleep 2\n  [ -e {cleared_marker_q} ] && exit 0\n  [ -n \"$({notifier_q} -list {group_q} 2>/dev/null)\" ] || exit 0\n  if {binary_q} --check-pane-visibility {pane_q} >/dev/null 2>&1; then\n    {notifier_q} -remove {group_q} >/dev/null 2>&1\n    exit 0\n  fi\ndone\n",
+            "deadline=$(($(date +%s) + {monitor_secs}))\npolls=0\nwhile [ \"$(date +%s)\" -lt \"$deadline\" ]; do\n  sleep 2\n  [ -e {cleared_marker_q} ] && exit 0\n  polls=$((polls + 1))\n  if [ $((polls % {TERMINAL_NOTIFIER_LISTING_INTERVAL_POLLS})) -eq 0 ] && [ -z \"$({notifier_q} -list {group_q} 2>/dev/null)\" ]; then\n    exit 0\n  fi\n  if {binary_q} --check-pane-visibility {pane_q} >/dev/null 2>&1; then\n    {notifier_q} -remove {group_q} >/dev/null 2>&1\n    exit 0\n  fi\ndone\n",
             binary_q = shell_quote(binary.to_string_lossy().as_ref()),
             pane_q = shell_quote(&notification.pane_id),
         ));
@@ -366,9 +380,10 @@ mod tests {
                 kind: NotifierKind::Alerter,
                 bin: "/opt/homebrew/bin/alerter".to_string(),
             },
-            ALERTER_TIMEOUT_SECS,
+            NOTIFICATION_TIMEOUT_SECS,
             None,
             Path::new("/tmp/herdr-focus-notify"),
+            CLICK,
         );
 
         assert!(script.starts_with("#!/bin/sh\n"));
@@ -573,39 +588,26 @@ mod tests {
 
         assert!(script.contains("deadline=$(($(date +%s) + 3600))"));
         assert!(script.contains(
-            "[ -n \"$('/opt/homebrew/bin/terminal-notifier' -list 'herdr-w1-p3' 2>/dev/null)\" ] || exit 0"
+            "if [ $((polls % 5)) -eq 0 ] && [ -z \"$('/opt/homebrew/bin/terminal-notifier' -list 'herdr-w1-p3' 2>/dev/null)\" ]; then\n    exit 0\n"
         ));
         assert!(script.contains("'/tmp/herdr-focus-notify' --check-pane-visibility 'w1:p3'"));
         assert!(script.contains("'/opt/homebrew/bin/terminal-notifier' -remove 'herdr-w1-p3'"));
     }
 
     #[test]
-    fn click_command_carries_the_session_and_state_directory() {
-        let command = click_command(
-            "/usr/local/bin/herdr",
-            Path::new("/tmp/herdr-focus-notify"),
-            "w1:p3",
-            Some("/tmp/herdr session.sock"),
-            Path::new("/tmp/state"),
-        );
+    fn click_command_carries_its_environment_ahead_of_the_focus_action() {
+        let environment = [
+            ("HERDR_BIN_PATH", "/usr/local/bin/herdr".to_string()),
+            ("HERDR_SOCKET_PATH", "/tmp/herdr session.sock".to_string()),
+            ("HERDR_PLUGIN_STATE_DIR", "/tmp/state".to_string()),
+        ];
+
+        let command = click_command(&environment, Path::new("/tmp/herdr-focus-notify"), "w1:p3");
 
         assert_eq!(
             command,
             "HERDR_BIN_PATH='/usr/local/bin/herdr' HERDR_SOCKET_PATH='/tmp/herdr session.sock' HERDR_PLUGIN_STATE_DIR='/tmp/state' '/tmp/herdr-focus-notify' --focus-pane 'w1:p3'"
         );
-    }
-
-    #[test]
-    fn click_command_leaves_out_an_unknown_session() {
-        let command = click_command(
-            "/usr/local/bin/herdr",
-            Path::new("/tmp/herdr-focus-notify"),
-            "w1:p3",
-            None,
-            Path::new("/tmp/state"),
-        );
-
-        assert!(!command.contains("HERDR_SOCKET_PATH"));
     }
 
     #[test]

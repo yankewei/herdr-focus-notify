@@ -15,7 +15,7 @@ pub(crate) fn resolve_herdr_bin() -> Result<String, String> {
     Ok(find_executable("herdr", herdr_candidate_paths()).unwrap_or_else(|| "herdr".to_string()))
 }
 
-pub(crate) fn find_executable(name: &str, candidate_paths: Vec<PathBuf>) -> Option<String> {
+fn find_executable(name: &str, candidate_paths: Vec<PathBuf>) -> Option<String> {
     executable_in_path(name)
         .or_else(|| {
             candidate_paths
